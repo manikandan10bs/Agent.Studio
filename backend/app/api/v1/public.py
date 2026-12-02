@@ -20,15 +20,27 @@ def serialize_public_agent(agent: Agent) -> PublicAgentOut:
         except Exception:
             starters = []
 
+    tools_list = []
+    if getattr(agent, "enabled_tools", None):
+        try:
+            tools_list = json.loads(agent.enabled_tools)
+        except Exception:
+            tools_list = []
+
+    base_model = agent.base_model
     return PublicAgentOut(
         id=agent.id,
         name=agent.name,
         slug=agent.slug,
         description=agent.description or "",
-        model_name=agent.base_model.display_name if agent.base_model else None,
+        avatar_url=getattr(agent, "avatar_url", None),
+        model_name=base_model.display_name if base_model else None,
+        model_supports_vision=getattr(base_model, "supports_vision", False) if base_model else False,
+        model_supports_live=getattr(base_model, "supports_live", False) if base_model else False,
         conversation_starters=starters,
         capability_rag=agent.capability_rag,
         capability_streaming=agent.capability_streaming,
+        enabled_tools=tools_list,
         created_at=agent.created_at
     )
 
@@ -89,7 +101,9 @@ async def chat_with_public_agent(
                 conversation_id=chat_data.conversation_id,
                 user_id=None,
                 is_demo=False,
-                db=db
+                db=db,
+                image_base64=chat_data.image_base64,
+                image_mime_type=chat_data.image_mime_type,
             ),
             media_type="text/event-stream"
         )
@@ -100,7 +114,9 @@ async def chat_with_public_agent(
             conversation_id=chat_data.conversation_id,
             user_id=None,
             is_demo=False,
-            db=db
+            db=db,
+            image_base64=chat_data.image_base64,
+            image_mime_type=chat_data.image_mime_type,
         )
         return {
             "conversation_id": conv.id,
@@ -108,6 +124,7 @@ async def chat_with_public_agent(
                 "id": msg.id,
                 "role": msg.role,
                 "content": msg.content,
+                "image_url": getattr(msg, "image_url", None),
                 "created_at": msg.created_at
             },
             "citations": citations

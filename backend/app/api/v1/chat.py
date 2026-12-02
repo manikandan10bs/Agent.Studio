@@ -49,6 +49,7 @@ def serialize_message(m: Message) -> MessageOut:
         conversation_id=m.conversation_id,
         role=m.role,
         content=m.content,
+        image_url=getattr(m, "image_url", None),
         citations=citations,
         tools=tools,
         latency_ms=m.latency_ms,
@@ -71,6 +72,12 @@ async def chat_with_agent(
     if current_user.role != "admin" and agent.creator_id != current_user.id:
         raise HTTPException(status_code=403, detail="Not authorized to test this agent.")
 
+    # Validate image attachment if provided
+    if chat_data.image_base64:
+        mime = chat_data.image_mime_type or ""
+        if mime not in ("image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", ""):
+            raise HTTPException(status_code=400, detail=f"Unsupported image type: {mime}")
+
     if chat_data.stream and agent.capability_streaming:
         return StreamingResponse(
             stream_agent_chat_generator(
@@ -79,7 +86,9 @@ async def chat_with_agent(
                 conversation_id=chat_data.conversation_id,
                 user_id=current_user.id,
                 is_demo=is_demo,
-                db=db
+                db=db,
+                image_base64=chat_data.image_base64,
+                image_mime_type=chat_data.image_mime_type,
             ),
             media_type="text/event-stream"
         )
@@ -91,7 +100,9 @@ async def chat_with_agent(
                 conversation_id=chat_data.conversation_id,
                 user_id=current_user.id,
                 is_demo=is_demo,
-                db=db
+                db=db,
+                image_base64=chat_data.image_base64,
+                image_mime_type=chat_data.image_mime_type,
             )
             ser_msg = serialize_message(msg)
             return ChatResponse(

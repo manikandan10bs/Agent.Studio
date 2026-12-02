@@ -16,6 +16,8 @@ export interface Model {
   context_window: number;
   supports_streaming: boolean;
   supports_rag: boolean;
+  supports_vision: boolean;
+  supports_live: boolean;
 }
 
 export interface ProviderCredential {
@@ -62,11 +64,17 @@ export interface Agent {
   name: string;
   slug: string;
   description: string;
+  avatar_url?: string;
+  personality?: string;
   base_model_id?: number;
   base_model_name?: string;
   provider_name?: string;
+  model_supports_vision?: boolean;
+  model_supports_live?: boolean;
   system_instructions: string;
   conversation_starters: string[];
+  temperature?: number;
+  max_tokens?: number;
   capability_rag: boolean;
   capability_memory: boolean;
   capability_streaming: boolean;
@@ -84,7 +92,10 @@ export interface PublicAgent {
   name: string;
   slug: string;
   description: string;
+  avatar_url?: string;
   model_name?: string;
+  model_supports_vision?: boolean;
+  model_supports_live?: boolean;
   conversation_starters: string[];
   capability_rag: boolean;
   capability_streaming: boolean;
@@ -138,6 +149,8 @@ export interface Message {
   conversation_id?: number;
   role: 'user' | 'assistant' | 'system';
   content: string;
+  image_url?: string;         // Attached image data URI or URL
+  imagePreview?: string;      // Client-side preview (before sending)
   citations?: Citation[];
   tools?: ToolExecutionInfo[];
   latency_ms?: number;
@@ -185,4 +198,23 @@ export interface AuditLog {
   details_json?: string;
   ip_address?: string;
   created_at: string;
+}
+
+// Live session types
+export type LiveMessageType =
+  | 'setup_complete'
+  | 'audio'
+  | 'transcript'
+  | 'error'
+  | 'session_ended';
+
+export interface LiveMessage {
+  type: LiveMessageType;
+  text?: string;
+  role?: 'user' | 'model';
+  data?: string;         // base64 audio PCM16
+  mime_type?: string;
+  message?: string;
+  agent_name?: string;
+  supports_audio?: boolean;
 }

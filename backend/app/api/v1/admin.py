@@ -231,7 +231,9 @@ def list_providers(
                 is_enabled=m.is_enabled,
                 context_window=m.context_window,
                 supports_streaming=m.supports_streaming,
-                supports_rag=m.supports_rag
+                supports_rag=m.supports_rag,
+                supports_vision=getattr(m, "supports_vision", False) or False,
+                supports_live=getattr(m, "supports_live", False) or False,
             )
             for m in p.models
         ]
@@ -346,7 +348,9 @@ def list_admin_models(
             is_enabled=m.is_enabled,
             context_window=m.context_window,
             supports_streaming=m.supports_streaming,
-            supports_rag=m.supports_rag
+            supports_rag=m.supports_rag,
+            supports_vision=getattr(m, "supports_vision", False) or False,
+            supports_live=getattr(m, "supports_live", False) or False,
         ))
     return results
 
@@ -376,5 +380,7 @@ def toggle_model_status(
         is_enabled=model.is_enabled,
         context_window=model.context_window,
         supports_streaming=model.supports_streaming,
-        supports_rag=model.supports_rag
+        supports_rag=model.supports_rag,
+        supports_vision=getattr(model, "supports_vision", False) or False,
+        supports_live=getattr(model, "supports_live", False) or False,
     )

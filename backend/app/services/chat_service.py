@@ -19,6 +19,8 @@ async def handle_agent_chat(
     is_demo: bool = False,
     db: Session = None,
     stream: bool = False,
+    image_base64: Optional[str] = None,
+    image_mime_type: Optional[str] = None,
 ) -> tuple[Conversation, Message, List[Dict[str, Any]]]:
     """
     Executes an agent chat turn (non-streaming).
@@ -50,11 +52,12 @@ async def handle_agent_chat(
         db.commit()
         db.refresh(conversation)
 
-    # 2. Save user message
+    # 2. Save user message (store image_url reference if attached)
     user_msg_record = Message(
         conversation_id=conversation.id,
         role="user",
-        content=user_message
+        content=user_message,
+        image_url=f"data:{image_mime_type};base64,{image_base64[:50]}..." if image_base64 else None
     )
     db.add(user_msg_record)
     db.commit()
@@ -90,6 +93,14 @@ async def handle_agent_chat(
     # 5. Get LLM adapter
     adapter, model_identifier = get_adapter_for_model(agent.base_model.model_identifier, db)
 
+    # Resolve temperature and max_tokens from agent config
+    agent_temperature = 0.7
+    try:
+        agent_temperature = float(getattr(agent, "temperature", "0.7") or "0.7")
+    except (ValueError, TypeError):
+        agent_temperature = 0.7
+    agent_max_tokens = getattr(agent, "max_tokens", 2048) or 2048
+
     # 6. Resolve Agent's Enabled Tools with Admin Permissions Check
     agent_tools = []
     if getattr(agent, "enabled_tools", None):
@@ -115,14 +126,32 @@ async def handle_agent_chat(
     start_time = time.time()
     executed_tools = []
 
+    # Build Gemini multipart image content if image is provided and model supports vision
+    gemini_image_part = None
+    model_supports_vision = getattr(agent.base_model, "supports_vision", False) if agent.base_model else False
+    if image_base64 and model_supports_vision:
+        mime = image_mime_type or "image/jpeg"
+        gemini_image_part = {"inline_data": {"mime_type": mime, "data": image_base64}}
+    elif image_base64 and not model_supports_vision:
+        # Non-vision model: prepend a note to the system prompt
+        system_prompt = (
+            "[Note: The user attached an image, but this model does not support image analysis. "
+            "Please let the user know and suggest switching to a vision-capable model like Gemini 2.5 Flash.]\n\n"
+            + system_prompt
+        )
+
     try:
         if isinstance(adapter, GeminiAdapter) and tool_declarations:
-            # Build initial contents
+            # Build initial contents (with optional image part on the last user turn)
             raw_contents = []
-            for m in llm_messages:
+            for i, m in enumerate(llm_messages):
+                parts = [{"text": m.content}]
+                # Append image to the last user message
+                if gemini_image_part and i == len(llm_messages) - 1 and m.role == "user":
+                    parts.append(gemini_image_part)
                 raw_contents.append({
                     "role": "user" if m.role in ("user", "system") else "model",
-                    "parts": [{"text": m.content}]
+                    "parts": parts
                 })
 
             response = None
@@ -132,6 +161,8 @@ async def handle_agent_chat(
                     messages=llm_messages,
                     system_prompt=system_prompt,
                     model=model_identifier,
+                    temperature=agent_temperature,
+                    max_tokens=agent_max_tokens,
                     tools=tool_declarations,
                     raw_contents=raw_contents
                 )
@@ -215,13 +246,36 @@ async def handle_agent_chat(
                     messages=llm_messages,
                     system_prompt=system_prompt,
                     model=model_identifier,
+                    temperature=agent_temperature,
+                    max_tokens=agent_max_tokens,
                     raw_contents=raw_contents
                 )
+        elif isinstance(adapter, GeminiAdapter) and gemini_image_part:
+            # Gemini with image but no tools — build raw_contents with image part
+            raw_contents_img = []
+            for i, m in enumerate(llm_messages):
+                parts = [{"text": m.content}]
+                if i == len(llm_messages) - 1 and m.role == "user":
+                    parts.append(gemini_image_part)
+                raw_contents_img.append({
+                    "role": "user" if m.role in ("user", "system") else "model",
+                    "parts": parts
+                })
+            response = await adapter.generate(
+                messages=llm_messages,
+                system_prompt=system_prompt,
+                model=model_identifier,
+                temperature=agent_temperature,
+                max_tokens=agent_max_tokens,
+                raw_contents=raw_contents_img
+            )
         else:
             response = await adapter.generate(
                 messages=llm_messages,
                 system_prompt=system_prompt,
                 model=model_identifier,
+                temperature=agent_temperature,
+                max_tokens=agent_max_tokens,
             )
 
         latency_ms = response.latency_ms or int((time.time() - start_time) * 1000)
@@ -292,6 +346,8 @@ async def stream_agent_chat_generator(
     user_id: Optional[int] = None,
     is_demo: bool = False,
     db: Session = None,
+    image_base64: Optional[str] = None,
+    image_mime_type: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Streams an agent chat turn with Server-Sent Events (SSE).
@@ -372,6 +428,27 @@ async def stream_agent_chat_generator(
         yield f"data: {json.dumps({'error': str(e)})}\n\n"
         return
 
+    # Resolve temperature and max_tokens
+    agent_temperature = 0.7
+    try:
+        agent_temperature = float(getattr(agent, "temperature", "0.7") or "0.7")
+    except (ValueError, TypeError):
+        agent_temperature = 0.7
+    agent_max_tokens = getattr(agent, "max_tokens", 2048) or 2048
+
+    # Build image part for Gemini vision if applicable
+    gemini_image_part = None
+    model_supports_vision = getattr(agent.base_model, "supports_vision", False) if agent.base_model else False
+    if image_base64 and model_supports_vision:
+        mime = image_mime_type or "image/jpeg"
+        gemini_image_part = {"inline_data": {"mime_type": mime, "data": image_base64}}
+    elif image_base64 and not model_supports_vision:
+        system_prompt = (
+            "[Note: The user attached an image, but this model does not support image analysis. "
+            "Please let the user know and suggest switching to a vision-capable model like Gemini 2.5 Flash.]\n\n"
+            + system_prompt
+        )
+
     # Tools resolution
     agent_tools = []
     if getattr(agent, "enabled_tools", None):
@@ -399,12 +476,15 @@ async def stream_agent_chat_generator(
 
     try:
         if isinstance(adapter, GeminiAdapter) and tool_declarations:
-            # Multi-turn tool execution
+            # Multi-turn tool execution (with optional image on first user turn)
             raw_contents = []
-            for m in llm_messages:
+            for i, m in enumerate(llm_messages):
+                parts = [{"text": m.content}]
+                if gemini_image_part and i == len(llm_messages) - 1 and m.role == "user":
+                    parts.append(gemini_image_part)
                 raw_contents.append({
                     "role": "user" if m.role in ("user", "system") else "model",
-                    "parts": [{"text": m.content}]
+                    "parts": parts
                 })
 
             response = None
@@ -413,6 +493,8 @@ async def stream_agent_chat_generator(
                     messages=llm_messages,
                     system_prompt=system_prompt,
                     model=model_identifier,
+                    temperature=agent_temperature,
+                    max_tokens=agent_max_tokens,
                     tools=tool_declarations,
                     raw_contents=raw_contents
                 )
@@ -496,6 +578,8 @@ async def stream_agent_chat_generator(
                     messages=llm_messages,
                     system_prompt=system_prompt,
                     model=model_identifier,
+                    temperature=agent_temperature,
+                    max_tokens=agent_max_tokens,
                     raw_contents=raw_contents
                 )
 
@@ -505,11 +589,36 @@ async def stream_agent_chat_generator(
             full_response_text = response.content if response else ""
             if full_response_text:
                 yield f"data: {json.dumps({'delta': full_response_text, 'type': 'delta'})}\n\n"
+        elif isinstance(adapter, GeminiAdapter) and gemini_image_part:
+            # Gemini with image but no tools — stream with image in raw_contents
+            raw_contents_img = []
+            for i, m in enumerate(llm_messages):
+                parts = [{"text": m.content}]
+                if i == len(llm_messages) - 1 and m.role == "user":
+                    parts.append(gemini_image_part)
+                raw_contents_img.append({
+                    "role": "user" if m.role in ("user", "system") else "model",
+                    "parts": parts
+                })
+            # Use non-streaming generate for image (streaming with image is less stable)
+            img_response = await adapter.generate(
+                messages=llm_messages,
+                system_prompt=system_prompt,
+                model=model_identifier,
+                temperature=agent_temperature,
+                max_tokens=agent_max_tokens,
+                raw_contents=raw_contents_img
+            )
+            full_response_text = img_response.content if img_response else ""
+            if full_response_text:
+                yield f"data: {json.dumps({'delta': full_response_text, 'type': 'delta'})}\n\n"
         else:
             async for chunk in adapter.generate_stream(
                 messages=llm_messages,
                 system_prompt=system_prompt,
-                model=model_identifier
+                model=model_identifier,
+                temperature=agent_temperature,
+                max_tokens=agent_max_tokens,
             ):
                 if chunk.error:
                     yield f"data: {json.dumps({'error': chunk.error})}\n\n"

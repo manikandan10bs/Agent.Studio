@@ -3,8 +3,9 @@ import { useParams, useNavigate } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Logo } from '../../components/common/Logo';
-import { api } from '../../services/api';
-import { PublicAgent, Message, Citation } from '../../types';
+import { api, fileToDataUri } from '../../services/api';
+import { VoiceChat } from '../chat/VoiceChat';
+import { PublicAgent, Message } from '../../types';
 import {
   Send,
   Sparkles,
@@ -17,7 +18,9 @@ import {
   Copy,
   Check,
   Wrench,
-  Download
+  Download,
+  Paperclip,
+  X
 } from 'lucide-react';
 
 export const PublicChat: React.FC = () => {
@@ -32,6 +35,14 @@ export const PublicChat: React.FC = () => {
   const [loadingAgent, setLoadingAgent] = useState(true);
   const [expandedCitations, setExpandedCitations] = useState<Record<number, boolean>>({});
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+
+  // Image attachment
+  const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // TTS state
+  const [ttsText, setTtsText] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -54,31 +65,51 @@ export const PublicChat: React.FC = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isGenerating]);
 
+  const handleImageAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return;
+    if (file.size > 5 * 1024 * 1024) { alert('Image must be under 5MB.'); return; }
+    setAttachedImage(file);
+    setImagePreview(await fileToDataUri(file));
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputValue).trim();
-    if (!text || isGenerating || !slug) return;
+    if ((!text && !attachedImage) || isGenerating || !slug) return;
 
+    const currentImage = attachedImage;
+    const currentPreview = imagePreview;
     setInputValue('');
+    setAttachedImage(null);
+    setImagePreview(null);
+
     const userMsg: Message = {
       role: 'user',
-      content: text,
+      content: text || '(image)',
+      imagePreview: currentPreview || undefined,
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, userMsg]);
     setIsGenerating(true);
 
     try {
-      const response = await api.sendPublicChat(slug, text, conversationId);
+      let response;
+      if (currentImage) {
+        response = await api.sendPublicChatWithImage(slug, text || 'Analyze this image', currentImage, conversationId);
+      } else {
+        response = await api.sendPublicChat(slug, text, conversationId);
+      }
       setConversationId(response.conversation_id);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: response.message.content,
-          citations: response.citations,
-          created_at: new Date().toISOString(),
-        },
-      ]);
+      const assistantMsg = {
+        role: 'assistant' as const,
+        content: response.message.content,
+        citations: response.citations,
+        created_at: new Date().toISOString(),
+      };
+      setMessages((prev) => [...prev, assistantMsg]);
+      if (response.message.content) setTtsText(response.message.content);
     } catch (err: any) {
       alert(`Chat error: ${err.message}`);
     } finally {
@@ -207,6 +238,17 @@ export const PublicChat: React.FC = () => {
                         : 'bg-white border border-slate-200 text-slate-800 rounded-tl-sm shadow-sm'
                     }`}
                   >
+                    {/* Image in bubble */}
+                    {(msg.imagePreview || msg.image_url) && (
+                      <div className="mb-2">
+                        <img
+                          src={msg.imagePreview || msg.image_url}
+                          alt="Attached"
+                          className="max-h-48 max-w-xs rounded-xl object-cover border border-white/20"
+                        />
+                      </div>
+                    )}
+
                     {msg.role === 'assistant' ? (
                       <div className="prose prose-xs max-w-none break-words text-slate-800">
                         <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -214,7 +256,7 @@ export const PublicChat: React.FC = () => {
                         </ReactMarkdown>
                       </div>
                     ) : (
-                      <p className="whitespace-pre-wrap">{msg.content}</p>
+                      msg.content && msg.content !== '(image)' && <p className="whitespace-pre-wrap">{msg.content}</p>
                     )}
 
                     {/* Executed Tools Badges */}
@@ -326,6 +368,20 @@ export const PublicChat: React.FC = () => {
 
         {/* Input Bar */}
         <div className="mt-3 pt-3 border-t border-slate-200">
+          {/* Image preview */}
+          {imagePreview && (
+            <div className="mb-2 flex items-center gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+              <img src={imagePreview} alt="Attached" className="w-12 h-12 rounded-lg object-cover border border-slate-200" />
+              <span className="text-xs text-slate-600 flex-1 truncate">{attachedImage?.name}</span>
+              {agent && !agent.model_supports_vision && (
+                <span className="text-[10px] text-amber-600">⚠ Vision may not be supported</span>
+              )}
+              <button onClick={() => { setAttachedImage(null); setImagePreview(null); }} className="text-slate-400 hover:text-slate-700">
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -333,22 +389,56 @@ export const PublicChat: React.FC = () => {
             }}
             className="flex items-center gap-2 rounded-2xl bg-white border border-slate-200 p-2 focus-within:border-blue-500 shadow-sm transition-colors"
           >
+            {/* Image attach button */}
+            <button
+              type="button"
+              onClick={() => imageInputRef.current?.click()}
+              disabled={isGenerating}
+              className={`p-2 rounded-xl transition-colors flex-shrink-0 ${
+                imagePreview ? 'text-blue-600 bg-blue-50' : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+              }`}
+              title="Attach image"
+            >
+              <Paperclip className="w-4 h-4" />
+            </button>
+
             <input
               type="text"
               value={inputValue}
               onChange={(e) => setInputValue(e.target.value)}
-              placeholder="Ask a question or enter prompt..."
+              placeholder={imagePreview ? 'Ask about the image...' : 'Ask a question or enter prompt...'}
               disabled={isGenerating}
               className="flex-1 bg-transparent px-3 py-1.5 text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none"
             />
+
+            <VoiceChat
+              onTranscript={(t) => {
+                setInputValue(t);
+                setTimeout(() => handleSendMessage(t), 100);
+              }}
+              ttsEnabled={false}
+              textToSpeak={ttsText}
+              onTtsDone={() => setTtsText(null)}
+              disabled={isGenerating}
+            />
+
             <button
               type="submit"
-              disabled={isGenerating || !inputValue.trim()}
+              disabled={isGenerating || (!inputValue.trim() && !attachedImage)}
               className="p-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-xs"
             >
               <Send className="w-4 h-4" />
             </button>
           </form>
+
+          {/* Hidden file input */}
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/jpg,image/webp"
+            className="hidden"
+            onChange={handleImageAttach}
+          />
         </div>
       </div>
     </div>

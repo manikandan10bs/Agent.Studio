@@ -24,3 +24,7 @@ beautifulsoup4>=4.12.0
 firebase-admin>=7.7.0
 google-cloud-firestore>=2.34.0
 google-cloud-secret-manager>=2.31.0
+# WebSocket client for Gemini Live API proxy
+websockets>=13.0
+# Pillow for optional image pre-processing/validation
+Pillow>=11.0.0

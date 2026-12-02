@@ -35,7 +35,9 @@ def list_enabled_models(
             is_enabled=m.is_enabled,
             context_window=m.context_window,
             supports_streaming=m.supports_streaming,
-            supports_rag=m.supports_rag
+            supports_rag=m.supports_rag,
+            supports_vision=getattr(m, "supports_vision", False) or False,
+            supports_live=getattr(m, "supports_live", False) or False,
         ))
     return result
 
@@ -70,7 +72,9 @@ def get_providers_status(
                 is_enabled=m.is_enabled,
                 context_window=m.context_window,
                 supports_streaming=m.supports_streaming,
-                supports_rag=m.supports_rag
+                supports_rag=m.supports_rag,
+                supports_vision=getattr(m, "supports_vision", False) or False,
+                supports_live=getattr(m, "supports_live", False) or False,
             )
             for m in p.models
         ]

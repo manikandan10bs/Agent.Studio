@@ -22,9 +22,13 @@ class Agent(Base):
     name = Column(String(100), nullable=False)
     slug = Column(String(120), unique=True, index=True, nullable=False)
     description = Column(Text, nullable=True, default="")
+    avatar_url = Column(String(500), nullable=True, default=None)      # Agent avatar image URL
+    personality = Column(String(100), nullable=True, default="balanced")  # Tone preset
     base_model_id = Column(Integer, ForeignKey("models.id"), nullable=True)
     system_instructions = Column(Text, nullable=True, default="")
     conversation_starters = Column(Text, nullable=True, default="[]")  # JSON array string
+    temperature = Column(String(10), nullable=True, default="0.7")     # LLM temperature
+    max_tokens = Column(Integer, nullable=True, default=2048)          # Max output tokens
     
     # Core capabilities
     capability_rag = Column(Boolean, default=True)

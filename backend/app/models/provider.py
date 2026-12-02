@@ -44,6 +44,8 @@ class Model(Base):
     context_window = Column(Integer, default=128000)
     supports_streaming = Column(Boolean, default=True)
     supports_rag = Column(Boolean, default=True)
+    supports_vision = Column(Boolean, default=False)   # Can accept image input
+    supports_live = Column(Boolean, default=False)     # Supports Gemini Live API (voice/video)
     created_at = Column(DateTime(timezone=True), default=utcnow)
 
     provider = relationship("Provider", back_populates="models")

@@ -2,7 +2,9 @@ import React, { useState, useEffect, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Agent, Message, Citation, Conversation } from '../../types';
-import { api, API_BASE } from '../../services/api';
+import { api, API_BASE, fileToDataUri, fileToBase64 } from '../../services/api';
+import { VoiceChat } from './VoiceChat';
+import { LiveVideoChat } from './LiveVideoChat';
 import {
   Send,
   Sparkles,
@@ -23,8 +25,9 @@ import {
   History,
   Plus,
   Trash2,
-  Clock,
-  Mic,
+  Paperclip,
+  ImageIcon,
+  Video,
   X
 } from 'lucide-react';
 
@@ -52,6 +55,17 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
   // Conversation Memory state
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [showHistory, setShowHistory] = useState(false);
+
+  // Image attachment state
+  const [attachedImage, setAttachedImage] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  // Voice state
+  const [ttsText, setTtsText] = useState<string | null>(null);
+
+  // Live video state
+  const [showLiveVideo, setShowLiveVideo] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -118,9 +132,34 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
     }
   };
 
+  const handleImageAttach = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    // Validate type
+    if (!file.type.startsWith('image/')) {
+      setErrorBanner('Only image files are supported (PNG, JPG, JPEG, WEBP).');
+      return;
+    }
+    // Validate size (max 5MB)
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorBanner('Image must be under 5MB.');
+      return;
+    }
+    setAttachedImage(file);
+    const preview = await fileToDataUri(file);
+    setImagePreview(preview);
+    // Reset input so same file can be reselected
+    if (imageInputRef.current) imageInputRef.current.value = '';
+  };
+
+  const handleRemoveImage = () => {
+    setAttachedImage(null);
+    setImagePreview(null);
+  };
+
   const handleSendMessage = async (textToSend?: string) => {
     const text = (textToSend || inputValue).trim();
-    if (!text || isGenerating) return;
+    if ((!text && !attachedImage) || isGenerating) return;
 
     if (!agent.base_model_id) {
       setErrorBanner('Please select a Model Client and Base Model in the Model tab before testing.');
@@ -128,7 +167,12 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
     }
 
     setErrorBanner(null);
+    const currentImage = attachedImage;
+    const currentImagePreview = imagePreview;
+    const currentImageMime = attachedImage?.type;
     setInputValue('');
+    setAttachedImage(null);
+    setImagePreview(null);
     if (textareaRef.current) {
       textareaRef.current.style.height = 'auto';
     }
@@ -160,9 +204,16 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
       }
     }
 
+    // Convert image to base64 if attached
+    let imageBase64: string | undefined;
+    if (currentImage) {
+      imageBase64 = await fileToBase64(currentImage);
+    }
+
     const userMsg: Message = {
       role: 'user',
-      content: text,
+      content: text || (currentImage ? '(image)' : ''),
+      imagePreview: currentImagePreview || undefined,
       created_at: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, userMsg]);
@@ -180,9 +231,11 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
           method: 'POST',
           headers,
           body: JSON.stringify({
-            message: text,
+            message: text || '(Analyze the attached image)',
             conversation_id: conversationId,
             stream: true,
+            image_base64: imageBase64 || null,
+            image_mime_type: currentImageMime || null,
           }),
         });
 
@@ -253,6 +306,8 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
               }
             }
           }
+          // Trigger TTS with the completed response
+          if (assistantContent) setTtsText(assistantContent);
           loadConversations();
         }
       } catch (err: any) {
@@ -269,9 +324,21 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
       }
     } else {
       try {
-        const response = await api.sendChat(activeAgentId, text, conversationId, true);
+        let response;
+        if (currentImage && imageBase64) {
+          response = await api.sendChatWithImage(
+            activeAgentId,
+            text || '(Analyze the attached image)',
+            currentImage,
+            conversationId,
+            true
+          );
+        } else {
+          response = await api.sendChat(activeAgentId, text, conversationId, true);
+        }
         setConversationId(response.conversation_id);
         setMessages((prev) => [...prev, response.message]);
+        if (response.message.content) setTtsText(response.message.content);
         loadConversations();
       } catch (err: any) {
         let errMsg = err.message || 'Error communicating with provider.';
@@ -525,6 +592,17 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
                       : 'bg-white border border-slate-200/90 text-slate-800 rounded-tl-sm shadow-sm'
                   }`}
                 >
+                  {/* Image preview in message bubble */}
+                  {(msg.imagePreview || msg.image_url) && (
+                    <div className="mb-2">
+                      <img
+                        src={msg.imagePreview || msg.image_url}
+                        alt="Attached"
+                        className="max-h-48 max-w-xs rounded-xl object-cover border border-white/20"
+                      />
+                    </div>
+                  )}
+
                   {msg.role === 'assistant' ? (
                     <div className="prose prose-xs max-w-none break-words text-slate-800">
                       <ReactMarkdown remarkPlugins={[remarkGfm]}>
@@ -532,7 +610,7 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
                       </ReactMarkdown>
                     </div>
                   ) : (
-                    <p className="whitespace-pre-wrap">{msg.content}</p>
+                    msg.content && <p className="whitespace-pre-wrap">{msg.content}</p>
                   )}
 
                   {/* Executed Tools Badges */}
@@ -680,6 +758,23 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
 
       {/* Composer Console */}
       <div className="p-3 border-t border-slate-100 bg-white">
+        {/* Image preview above input */}
+        {imagePreview && (
+          <div className="mb-2 flex items-start gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200">
+            <img src={imagePreview} alt="Attached" className="w-16 h-16 rounded-lg object-cover border border-slate-200 flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-slate-700 truncate">{attachedImage?.name}</p>
+              <p className="text-[10px] text-slate-400">{attachedImage ? Math.round(attachedImage.size / 1024) : 0}KB</p>
+              {!agent.model_supports_vision && (
+                <p className="text-[10px] text-amber-600 mt-0.5">⚠ Selected model may not support images</p>
+              )}
+            </div>
+            <button onClick={handleRemoveImage} className="p-1 rounded hover:bg-slate-200 text-slate-500">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -702,25 +797,64 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
                 handleSendMessage();
               }
             }}
-            placeholder={`Message ${agent.name || 'Agent'}...`}
+            placeholder={imagePreview ? 'Ask about the image...' : `Message ${agent.name || 'Agent'}...`}
             disabled={isGenerating}
             className="w-full bg-transparent text-xs sm:text-sm text-slate-900 placeholder-slate-400 focus:outline-none resize-none px-1.5 py-1 leading-relaxed min-h-[36px]"
           />
 
           <div className="flex items-center justify-between pt-1 mt-1 border-t border-slate-100/60">
-            {/* Left controls: Plus button + Agent pill */}
-            <div className="flex items-center gap-2">
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-slate-700 transition-colors">
+            {/* Left controls: Agent pill + Image attach + Live */}
+            <div className="flex items-center gap-1.5">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-100 text-xs font-semibold text-slate-700">
                 <Bot className="w-3.5 h-3.5 text-indigo-600" />
-                <span className="truncate max-w-[120px]">{agent.name || 'Agent'}</span>
+                <span className="truncate max-w-[80px]">{agent.name || 'Agent'}</span>
               </div>
+
+              {/* Image attachment button */}
+              <button
+                type="button"
+                onClick={() => imageInputRef.current?.click()}
+                disabled={isGenerating}
+                title="Attach image"
+                className={`p-1.5 rounded-lg transition-colors ${
+                  imagePreview
+                    ? 'text-indigo-600 bg-indigo-50'
+                    : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Live video button (only if model supports it) */}
+              {agent.model_supports_live && (
+                <button
+                  type="button"
+                  onClick={() => setShowLiveVideo(true)}
+                  disabled={isGenerating}
+                  title="Start live camera session (Gemini Live)"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-red-50 transition-colors"
+                >
+                  <Video className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
 
-            {/* Right controls: Mic + Send */}
-            <div className="flex items-center gap-2">
+            {/* Right controls: Voice + Send */}
+            <div className="flex items-center gap-1.5">
+              <VoiceChat
+                onTranscript={(t) => {
+                  setInputValue(t);
+                  setTimeout(() => handleSendMessage(t), 100);
+                }}
+                ttsEnabled={false}
+                textToSpeak={ttsText}
+                onTtsDone={() => setTtsText(null)}
+                disabled={isGenerating}
+              />
+
               <button
                 type="submit"
-                disabled={isGenerating || !inputValue.trim()}
+                disabled={isGenerating || (!inputValue.trim() && !attachedImage)}
                 className="p-2 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-sm flex items-center justify-center flex-shrink-0"
                 title="Send message"
               >
@@ -730,6 +864,33 @@ export const LivePreviewChat: React.FC<LivePreviewChatProps> = ({
           </div>
         </form>
       </div>
+
+      {/* Hidden file input for image attachment */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/jpg,image/webp"
+        className="hidden"
+        onChange={handleImageAttach}
+      />
+
+      {/* Live Video Modal */}
+      {showLiveVideo && (
+        <LiveVideoChat
+          agentId={agent.id}
+          agentName={agent.name || 'Agent'}
+          onTranscript={(text, role) => {
+            if (role === 'model') {
+              setMessages(prev => [...prev, {
+                role: 'assistant',
+                content: text,
+                created_at: new Date().toISOString(),
+              }]);
+            }
+          }}
+          onClose={() => setShowLiveVideo(false)}
+        />
+      )}
     </div>
   );
 };

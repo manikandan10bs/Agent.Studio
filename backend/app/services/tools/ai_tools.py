@@ -152,9 +152,9 @@ class TextSummarizerTool(BaseTool):
                 logger.warning(f"Could not get DB adapter for Gemini: {e}")
 
         if not gemini_adapter:
-            from app.core.config import settings
+            from app.core.config import get_env_api_key
             from app.services.llm.gemini_adapter import GeminiAdapter
-            api_key = settings.GEMINI_API_KEY
+            api_key = get_env_api_key("GEMINI_API_KEY")
             if not api_key:
                 return ToolExecutionResult(
                     success=False,

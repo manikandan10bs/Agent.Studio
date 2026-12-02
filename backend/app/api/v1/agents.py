@@ -41,17 +41,30 @@ def serialize_agent(agent: Agent) -> AgentOut:
         except Exception:
             tools_cfg = {}
 
+    temperature = 0.7
+    try:
+        temperature = float(agent.temperature or "0.7")
+    except (ValueError, TypeError):
+        temperature = 0.7
+
+    base_model = agent.base_model
     return AgentOut(
         id=agent.id,
         creator_id=agent.creator_id,
         name=agent.name,
         slug=agent.slug,
         description=agent.description or "",
+        avatar_url=getattr(agent, "avatar_url", None),
+        personality=getattr(agent, "personality", "balanced") or "balanced",
         base_model_id=agent.base_model_id,
-        base_model_name=agent.base_model.display_name if agent.base_model else None,
-        provider_name=agent.base_model.provider.name if agent.base_model and agent.base_model.provider else None,
+        base_model_name=base_model.display_name if base_model else None,
+        provider_name=base_model.provider.name if base_model and base_model.provider else None,
+        model_supports_vision=getattr(base_model, "supports_vision", False) if base_model else False,
+        model_supports_live=getattr(base_model, "supports_live", False) if base_model else False,
         system_instructions=agent.system_instructions or "",
         conversation_starters=starters,
+        temperature=temperature,
+        max_tokens=getattr(agent, "max_tokens", 2048) or 2048,
         capability_rag=agent.capability_rag,
         capability_memory=agent.capability_memory,
         capability_streaming=agent.capability_streaming,
@@ -102,9 +115,13 @@ def create_agent(
         name=agent_in.name,
         slug=slug,
         description=agent_in.description,
+        avatar_url=agent_in.avatar_url,
+        personality=agent_in.personality or "balanced",
         base_model_id=agent_in.base_model_id,
         system_instructions=agent_in.system_instructions,
         conversation_starters=json.dumps(agent_in.conversation_starters or []),
+        temperature=str(agent_in.temperature or 0.7),
+        max_tokens=agent_in.max_tokens or 2048,
         capability_rag=agent_in.capability_rag,
         capability_memory=agent_in.capability_memory,
         capability_streaming=agent_in.capability_streaming,
@@ -195,6 +212,10 @@ def update_agent(
         agent.name = agent_update.name
     if agent_update.description is not None:
         agent.description = agent_update.description
+    if agent_update.avatar_url is not None:
+        agent.avatar_url = agent_update.avatar_url
+    if agent_update.personality is not None:
+        agent.personality = agent_update.personality
     if agent_update.base_model_id is not None:
         model = db.query(Model).filter(Model.id == agent_update.base_model_id, Model.is_enabled == True).first()
         if not model:
@@ -204,6 +225,10 @@ def update_agent(
         agent.system_instructions = agent_update.system_instructions
     if agent_update.conversation_starters is not None:
         agent.conversation_starters = json.dumps(agent_update.conversation_starters)
+    if agent_update.temperature is not None:
+        agent.temperature = str(agent_update.temperature)
+    if agent_update.max_tokens is not None:
+        agent.max_tokens = agent_update.max_tokens
     if agent_update.capability_rag is not None:
         agent.capability_rag = agent_update.capability_rag
     if agent_update.capability_memory is not None:

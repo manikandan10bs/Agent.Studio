@@ -6,6 +6,9 @@ class ChatRequest(BaseModel):
     message: str
     conversation_id: Optional[int] = None
     stream: bool = False
+    # Optional image attachment (base64-encoded, with MIME type)
+    image_base64: Optional[str] = None
+    image_mime_type: Optional[str] = None  # e.g. "image/jpeg", "image/png", "image/webp"
 
 class CitationOut(BaseModel):
     source: str
@@ -26,6 +29,7 @@ class MessageOut(BaseModel):
     conversation_id: int
     role: str
     content: str
+    image_url: Optional[str] = None  # Attached image (displayed in conversation history)
     citations: List[CitationOut] = []
     tools: List[ToolExecutionInfo] = []
     latency_ms: Optional[int] = None

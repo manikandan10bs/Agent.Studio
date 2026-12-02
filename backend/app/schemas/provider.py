@@ -12,6 +12,8 @@ class ModelOut(BaseModel):
     context_window: int
     supports_streaming: bool
     supports_rag: bool
+    supports_vision: bool = False
+    supports_live: bool = False
 
     class Config:
         from_attributes = True

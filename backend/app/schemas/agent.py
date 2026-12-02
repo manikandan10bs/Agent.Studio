@@ -5,9 +5,13 @@ from pydantic import BaseModel, Field
 class AgentCreate(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
     description: Optional[str] = ""
+    avatar_url: Optional[str] = None
+    personality: Optional[str] = "balanced"
     base_model_id: Optional[int] = None
     system_instructions: Optional[str] = ""
     conversation_starters: Optional[List[str]] = []
+    temperature: Optional[float] = 0.7
+    max_tokens: Optional[int] = 2048
     capability_rag: bool = True
     capability_memory: bool = True
     capability_streaming: bool = True
@@ -17,9 +21,13 @@ class AgentCreate(BaseModel):
 class AgentUpdate(BaseModel):
     name: Optional[str] = None
     description: Optional[str] = None
+    avatar_url: Optional[str] = None
+    personality: Optional[str] = None
     base_model_id: Optional[int] = None
     system_instructions: Optional[str] = None
     conversation_starters: Optional[List[str]] = None
+    temperature: Optional[float] = None
+    max_tokens: Optional[int] = None
     capability_rag: Optional[bool] = None
     capability_memory: Optional[bool] = None
     capability_streaming: Optional[bool] = None
@@ -47,11 +55,18 @@ class AgentOut(BaseModel):
     name: str
     slug: str
     description: Optional[str] = ""
+    avatar_url: Optional[str] = None
+    personality: Optional[str] = "balanced"
     base_model_id: Optional[int] = None
     base_model_name: Optional[str] = None
     provider_name: Optional[str] = None
+    # Vision/live capability flags from the base model
+    model_supports_vision: Optional[bool] = False
+    model_supports_live: Optional[bool] = False
     system_instructions: Optional[str] = ""
     conversation_starters: List[str] = []
+    temperature: Optional[float] = 0.7
+    max_tokens: Optional[int] = 2048
     capability_rag: bool = True
     capability_memory: bool = True
     capability_streaming: bool = True
@@ -71,7 +86,10 @@ class PublicAgentOut(BaseModel):
     name: str
     slug: str
     description: Optional[str] = ""
+    avatar_url: Optional[str] = None
     model_name: Optional[str] = None
+    model_supports_vision: Optional[bool] = False
+    model_supports_live: Optional[bool] = False
     conversation_starters: List[str] = []
     capability_rag: bool = True
     capability_streaming: bool = True

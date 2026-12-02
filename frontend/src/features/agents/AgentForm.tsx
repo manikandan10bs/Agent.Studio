@@ -497,7 +497,7 @@ export const AgentForm: React.FC<AgentFormProps> = ({
       </div>
 
       {/* 2. AGENT IDENTITY CARD */}
-      <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs transition-all">
+      <div className="rounded-2xl bg-white border border-slate-200/90 p-5 shadow-xs transition-all space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="md:col-span-1">
             <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
@@ -539,6 +539,75 @@ export const AgentForm: React.FC<AgentFormProps> = ({
             <p className="text-[11px] text-slate-400 mt-1">
               Surfaced in the Agent Fleet and Public Discovery Gallery.
             </p>
+          </div>
+        </div>
+
+        {/* Avatar URL + Personality + Temperature row */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-slate-100">
+          <div>
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              Avatar URL
+            </label>
+            <input
+              type="url"
+              value={agent.avatar_url || ''}
+              onChange={(e) => handleFieldChange('avatar_url', e.target.value)}
+              placeholder="https://example.com/avatar.png"
+              className="w-full rounded-xl bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-3.5 py-2.5 text-xs text-slate-800 shadow-2xs transition-all"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">Optional image URL for agent avatar.</p>
+          </div>
+
+          <div>
+            <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+              Personality Tone
+            </label>
+            <div className="relative">
+              <select
+                value={agent.personality || 'balanced'}
+                onChange={(e) => handleFieldChange('personality', e.target.value)}
+                className="w-full appearance-none rounded-xl bg-slate-50/70 border border-slate-200 hover:border-slate-300 px-3.5 py-2.5 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 shadow-2xs pr-10 transition-colors"
+              >
+                <option value="balanced">Balanced</option>
+                <option value="precise">Precise & Factual</option>
+                <option value="creative">Creative & Expressive</option>
+                <option value="empathetic">Empathetic & Supportive</option>
+                <option value="professional">Formal & Professional</option>
+                <option value="concise">Concise & Direct</option>
+              </select>
+              <ChevronDown className="w-4 h-4 text-slate-400 absolute right-3 top-3 pointer-events-none" />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Temperature
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="2"
+                step="0.1"
+                value={agent.temperature ?? 0.7}
+                onChange={(e) => handleFieldChange('temperature', parseFloat(e.target.value))}
+                className="w-full rounded-xl bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-3 py-2.5 text-xs text-slate-900 shadow-2xs transition-all"
+              />
+            </div>
+            <div>
+              <label className="text-xs font-bold uppercase tracking-wider text-slate-500 block mb-1.5">
+                Max Tokens
+              </label>
+              <input
+                type="number"
+                min="256"
+                max="8192"
+                step="256"
+                value={agent.max_tokens ?? 2048}
+                onChange={(e) => handleFieldChange('max_tokens', parseInt(e.target.value))}
+                className="w-full rounded-xl bg-slate-50/70 border border-slate-200 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 px-3 py-2.5 text-xs text-slate-900 shadow-2xs transition-all"
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -619,6 +688,8 @@ export const AgentForm: React.FC<AgentFormProps> = ({
                           base_model_id: mId,
                           base_model_name: selected?.display_name,
                           provider_name: selected?.provider_name,
+                          model_supports_vision: selected?.supports_vision ?? false,
+                          model_supports_live: selected?.supports_live ?? false,
                         });
                       }}
                       className="w-full appearance-none rounded-xl bg-slate-50/70 border border-slate-200 hover:border-slate-300 px-3.5 py-2.5 text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 shadow-2xs pr-10 font-medium transition-colors"

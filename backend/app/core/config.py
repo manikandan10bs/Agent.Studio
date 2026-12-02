@@ -1,6 +1,11 @@
 import os
-from typing import List, Optional, Union
+from typing import Dict, List, Optional, Tuple
+from dotenv import dotenv_values
 from pydantic_settings import BaseSettings
+
+BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT_ENV_PATH = os.path.join(os.path.dirname(BACKEND_DIR), ".env")
+BACKEND_ENV_PATH = os.path.join(BACKEND_DIR, ".env")
 
 class Settings(BaseSettings):
     PROJECT_NAME: str = "AGENT.STUDIO"
@@ -53,13 +58,58 @@ class Settings(BaseSettings):
     GROQ_API_KEY: Optional[str] = None
     OPENROUTER_API_KEY: Optional[str] = None
     MISTRAL_API_KEY: Optional[str] = None
+    # Gemini Live API - same key as GEMINI_API_KEY (kept separate for clarity)
+    GEMINI_LIVE_API_KEY: Optional[str] = None
 
     class Config:
-        env_file = (
-            os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))), ".env"),
-            ".env"
-        )
+        env_file = (ROOT_ENV_PATH, BACKEND_ENV_PATH, ".env")
         case_sensitive = True
         extra = "allow"
 
 settings = Settings()
+
+_env_cache: Dict[str, str] = {}
+_env_mtimes: Tuple[Optional[float], Optional[float]] = (None, None)
+
+
+def _load_latest_env() -> Dict[str, str]:
+    """Reload .env values whenever either root or backend .env changes on disk."""
+    global _env_cache, _env_mtimes
+    mtimes = (
+        os.path.getmtime(ROOT_ENV_PATH) if os.path.exists(ROOT_ENV_PATH) else None,
+        os.path.getmtime(BACKEND_ENV_PATH) if os.path.exists(BACKEND_ENV_PATH) else None,
+    )
+    if mtimes != _env_mtimes:
+        merged: Dict[str, str] = {}
+        for path in (ROOT_ENV_PATH, BACKEND_ENV_PATH):
+            if os.path.exists(path):
+                for k, v in dotenv_values(path).items():
+                    if v is not None:
+                        merged[k] = v
+        _env_cache = merged
+        _env_mtimes = mtimes
+    return _env_cache
+
+
+def get_env_api_key(env_var_name: str) -> Optional[str]:
+    """
+    Resolve an API key from the latest .env file on disk, falling back to
+    process environment variables and loaded Settings.
+    """
+    env_map = _load_latest_env()
+    val = env_map.get(env_var_name)
+    if val is not None and val.strip():
+        cleaned = val.strip()
+        if hasattr(settings, env_var_name):
+            setattr(settings, env_var_name, cleaned)
+        return cleaned
+
+    os_val = os.getenv(env_var_name)
+    if os_val and os_val.strip():
+        return os_val.strip()
+
+    setting_val = getattr(settings, env_var_name, None)
+    if setting_val and str(setting_val).strip():
+        return str(setting_val).strip()
+
+    return None

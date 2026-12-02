@@ -4,7 +4,6 @@ import {
   Model,
   Provider,
   Document,
-  KnowledgeBase,
   Conversation,
   Message,
   DashboardStats,
@@ -24,6 +23,16 @@ const getApiBase = (): string => {
 };
 
 export const API_BASE = getApiBase();
+
+/** Derive the WebSocket base URL from the HTTP API base. */
+export const getWsBase = (): string => {
+  const base = API_BASE;
+  if (base.startsWith('http://')) return base.replace('http://', 'ws://');
+  if (base.startsWith('https://')) return base.replace('https://', 'wss://');
+  // Relative — use window.location
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}${base}`;
+};
 
 function getHeaders(isJson = true): HeadersInit {
   const token = localStorage.getItem('agent_studio_token');
@@ -51,6 +60,31 @@ async function handleResponse<T>(res: Response): Promise<T> {
     throw new Error(errMessage);
   }
   return res.json();
+}
+
+/** Convert a File or Blob to a base64 string (data stripped of prefix). */
+export async function fileToBase64(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      // Strip "data:image/...;base64," prefix
+      const base64 = result.split(',')[1] || result;
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Convert a File or Blob to a full data URI (with prefix) for display. */
+export async function fileToDataUri(file: File | Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 export const api = {
@@ -204,7 +238,7 @@ export const api = {
     await handleResponse<{ message: string }>(res);
   },
 
-  // --- Chat ---
+  // --- Chat (text only) ---
   async sendChat(
     agentId: number,
     message: string,
@@ -217,6 +251,118 @@ export const api = {
       body: JSON.stringify({ message, conversation_id: conversationId, stream: false }),
     });
     return handleResponse<{ conversation_id: number; message: Message; citations: any[] }>(res);
+  },
+
+  // --- Chat with image (vision) ---
+  async sendChatWithImage(
+    agentId: number,
+    message: string,
+    imageFile: File,
+    conversationId?: number,
+    isDemo = true
+  ): Promise<{ conversation_id: number; message: Message; citations: any[] }> {
+    const imageBase64 = await fileToBase64(imageFile);
+    const imageMimeType = imageFile.type || 'image/jpeg';
+    const res = await fetch(`${API_BASE}/agents/${agentId}/chat?is_demo=${isDemo}`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        stream: false,
+        image_base64: imageBase64,
+        image_mime_type: imageMimeType,
+      }),
+    });
+    return handleResponse<{ conversation_id: number; message: Message; citations: any[] }>(res);
+  },
+
+  /**
+   * Streaming chat via fetch (ReadableStream).
+   * Returns an async generator yielding SSE data strings.
+   */
+  async *streamChatFetch(
+    agentId: number,
+    message: string,
+    conversationId?: number,
+    isDemo = false,
+    imageBase64?: string,
+    imageMimeType?: string
+  ): AsyncGenerator<string> {
+    const res = await fetch(`${API_BASE}/agents/${agentId}/chat?is_demo=${isDemo}`, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        stream: true,
+        image_base64: imageBase64 || null,
+        image_mime_type: imageMimeType || null,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Stream error ${res.status}`);
+    }
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          yield line.slice(6).trim();
+        }
+      }
+    }
+  },
+
+  // --- Public streaming chat ---
+  async *streamPublicChatFetch(
+    slug: string,
+    message: string,
+    conversationId?: number,
+    imageBase64?: string,
+    imageMimeType?: string
+  ): AsyncGenerator<string> {
+    const res = await fetch(`${API_BASE}/public/agents/${slug}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        stream: true,
+        image_base64: imageBase64 || null,
+        image_mime_type: imageMimeType || null,
+      }),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Stream error ${res.status}`);
+    }
+
+    const reader = res.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('data: ')) {
+          yield line.slice(6).trim();
+        }
+      }
+    }
   },
 
   async getConversations(agentId?: number, isDemo?: boolean): Promise<Conversation[]> {
@@ -256,6 +402,28 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ message, conversation_id: conversationId, stream: false }),
+    });
+    return handleResponse<{ conversation_id: number; message: Message; citations: any[] }>(res);
+  },
+
+  async sendPublicChatWithImage(
+    slug: string,
+    message: string,
+    imageFile: File,
+    conversationId?: number
+  ): Promise<{ conversation_id: number; message: Message; citations: any[] }> {
+    const imageBase64 = await fileToBase64(imageFile);
+    const imageMimeType = imageFile.type || 'image/jpeg';
+    const res = await fetch(`${API_BASE}/public/agents/${slug}/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId,
+        stream: false,
+        image_base64: imageBase64,
+        image_mime_type: imageMimeType,
+      }),
     });
     return handleResponse<{ conversation_id: number; message: Message; citations: any[] }>(res);
   },

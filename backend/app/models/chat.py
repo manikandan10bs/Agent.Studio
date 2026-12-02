@@ -28,6 +28,7 @@ class Message(Base):
     conversation_id = Column(Integer, ForeignKey("conversations.id"), nullable=False)
     role = Column(String(20), nullable=False)  # 'user', 'assistant', 'system'
     content = Column(Text, nullable=False)
+    image_url = Column(String(500), nullable=True)   # Optional image attached to this message
     citations_json = Column(Text, nullable=True, default="[]")  # Grounded citations from RAG
     tools_json = Column(Text, nullable=True, default="[]")  # Executed tools details
     latency_ms = Column(Integer, nullable=True)

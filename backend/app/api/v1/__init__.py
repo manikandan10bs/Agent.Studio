@@ -1,5 +1,5 @@
 from fastapi import APIRouter
-from app.api.v1 import auth, models, agents, knowledge, chat, public, admin, tools
+from app.api.v1 import auth, models, agents, knowledge, chat, public, admin, tools, live
 
 api_router = APIRouter()
 
@@ -11,3 +11,4 @@ api_router.include_router(chat.router, tags=["chat"])
 api_router.include_router(tools.router, prefix="/tools", tags=["tools"])
 api_router.include_router(public.router, prefix="/public", tags=["public"])
 api_router.include_router(admin.router, prefix="/admin", tags=["admin"])
+api_router.include_router(live.router, tags=["live"])
